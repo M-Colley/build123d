@@ -1132,6 +1132,12 @@ class SplitReturnTypeTests(unittest.TestCase):
 
 
 class TestSweep(unittest.TestCase):
+    def test_multisection_holes(self):
+        ring = Circle(5) - Circle(3)
+        sections = [ring, Pos(0, 0, 10) * ring]
+        swept = sweep(sections, Line((0, 0, 0), (0, 0, 10)), multisection=True)
+        self.assertAlmostEqual(swept.volume, pi * (5**2 - 3**2) * 10, 5)
+
     def test_3d_section(self):
         # A solid is swept as a solid, not face by face
         line = Edge.make_line((0, 0, 0), (10, 0, 0))

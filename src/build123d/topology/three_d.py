@@ -60,6 +60,7 @@ from collections.abc import Iterable
 from math import radians, tan
 from typing import TYPE_CHECKING, ClassVar, cast, overload
 
+from scipy.optimize import linear_sum_assignment
 from typing_extensions import Self, deprecated
 
 from bd_materials import FinishedMaterial
@@ -188,6 +189,40 @@ from .zero_d import Vertex
 
 if TYPE_CHECKING:  # pragma: no cover
     from .composite import Compound, Part  # pylint: disable=R0801
+
+
+def match_inner_wires(section_holes: list[list[Wire]]) -> list[list[Wire]]:
+    """Group the inner wires of consecutive sections into one list per hole
+
+    Each section is matched to the one before by the assignment with the
+    smallest total distance between wire centers, as the order of the inner
+    wires of two faces need not agree.
+
+    Args:
+        section_holes (list[list[Wire]]): the inner wires of each section
+
+    Raises:
+        ValueError: the sections have different numbers of inner wires
+
+    Returns:
+        list[list[Wire]]: for each hole, its wire in every section
+    """
+    hole_counts = [len(holes) for holes in section_holes]
+    if any(hole_counts) and len(set(hole_counts)) != 1:
+        raise ValueError("All sections must have the same number of inner wires")
+
+    hole_sections: list[list[Wire]] = []
+    if hole_counts and hole_counts[0]:
+        hole_sections = [[wire] for wire in section_holes[0]]
+        for current_holes in section_holes[1:]:
+
+            distances = [
+                [(group[-1].center() - hole.center()).length for hole in current_holes]
+                for group in hole_sections
+            ]
+            for j, k in zip(*linear_sum_assignment(distances)):
+                hole_sections[j].append(current_holes[k])
+    return hole_sections
 
 
 class Mixin3D(Shape[TOPODS]):
@@ -2552,6 +2587,12 @@ class Solid(Mixin3D[TopoDS_Solid]):
 
         Sweep through a sequence of profiles following a path.
 
+        With ``make_solid``, the inner wires of Face profiles are swept as
+        holes and cut from the sweep of the outer wires. The holes of one
+        profile are matched to those of the next as :func:`loft` does, by the
+        smallest total distance between their centers. A Wire profile counts as
+        a section without holes.
+
         How the section is carried along the path is chosen by ``frame`` or by
         one of ``normal``, ``binormal``, ``support`` and ``guide``; only one
         of the four may be given.
@@ -2601,6 +2642,9 @@ class Solid(Mixin3D[TopoDS_Solid]):
             is_frenet (bool, optional): deprecated, to be removed in v1.0.0:
                 use ``frame=SweepFrame.FRENET`` instead. Defaults to None.
 
+        Raises:
+            ValueError: the profiles of a solid have different numbers of inner wires
+
         Returns:
             Solid: swept object
         """
@@ -2609,27 +2653,45 @@ class Solid(Mixin3D[TopoDS_Solid]):
                 is_frenet, frame, normal, binormal, support, guide
             )
 
-        path_as_wire = Wire(path).wrapped
-
-        builder = BRepOffsetAPI_MakePipeShell(path_as_wire)
-        builder.SetTolerance(tolerance, tolerance, 1e-2)
-
-        translate = False
-        rotate = _set_sweep_mode(builder, path, frame, normal, binormal, support, guide)
-
-        for profile in profiles:
-            profile_wire = (
-                profile if isinstance(profile, Wire) else profile.outer_wire()
-            )
-            _check_sweep_profile(profile_wire)
-            builder.Add(profile_wire.wrapped, translate, rotate)
-
-        builder.Build()
-
+        profiles = list(profiles)
+        outer_wires = [
+            profile if isinstance(profile, Wire) else profile.outer_wire()
+            for profile in profiles
+        ]
+        hole_sections = []
         if make_solid:
-            builder.MakeSolid()
+            hole_sections = match_inner_wires(
+                [
+                    [] if isinstance(profile, Wire) else profile.inner_wires()
+                    for profile in profiles
+                ]
+            )
 
-        swept = cls(TopoDS.Solid(builder.Shape()))
+        def sweep_wires(wires: list[Wire]) -> Solid:
+            builder = BRepOffsetAPI_MakePipeShell(Wire(path).wrapped)
+            builder.SetTolerance(tolerance, tolerance, 1e-2)
+
+            translate = False
+            rotate = _set_sweep_mode(
+                builder, path, frame, normal, binormal, support, guide
+            )
+
+            for wire in wires:
+                _check_sweep_profile(wire)
+                builder.Add(wire.wrapped, translate, rotate)
+
+            builder.Build()
+
+            if make_solid:
+                builder.MakeSolid()
+
+            return cls(TopoDS.Solid(builder.Shape()))
+
+        swept = sweep_wires(outer_wires)
+        if hole_sections:
+            hollow = swept.cut(*[sweep_wires(holes) for holes in hole_sections])
+            assert isinstance(hollow, Solid)
+            swept = hollow
         # The kernel reports success for a sweep that folds over itself
         if make_solid and not swept.is_valid:
             warnings.warn(

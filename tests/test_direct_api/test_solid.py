@@ -907,6 +907,22 @@ class TestSolid(unittest.TestCase):
         with self.assertWarnsRegex(UserWarning, "sweep_multi created an invalid"):
             Solid.sweep_multi(profiles, arc)
 
+    def test_sweep_multi_holes(self):
+        path = Edge.make_line((0, 0, 0), (0, 0, 10))
+        plate = Face.make_rect(20, 10)
+        small = Wire.make_circle(1, Plane((-5, 0, 0)))
+        large = Wire.make_circle(2, Plane((5, 0, 0)))
+        sections = [
+            plate.make_holes([small, large]),
+            Pos(0, 0, 10) * plate.make_holes([large, small]),
+        ]
+        swept = Solid.sweep_multi(sections, path)
+        self.assertTrue(swept.is_valid)
+        self.assertAlmostEqual(swept.volume, (20 * 10 - 5 * math.pi) * 10, 4)
+
+        with self.assertRaisesRegex(ValueError, "same number of inner wires"):
+            Solid.sweep_multi([sections[0], Pos(0, 0, 10) * plate], path)
+
     def test_constructor(self):
         with self.assertRaises(TypeError):
             Solid(foo="bar")

@@ -1587,8 +1587,7 @@ def sweep(
             ]
     if face_list:
         if multisection:
-            sections = [face.outer_wire() for face in face_list]
-            new_solids = [Solid.sweep_multi(sections, path_wire, **orientation)]
+            new_solids = [Solid.sweep_multi(face_list, path_wire, **orientation)]
         else:
             new_solids = [
                 Solid.sweep(face, path_wire, transition=transition, **orientation)

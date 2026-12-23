@@ -32,7 +32,6 @@ import warnings
 from typing import Any, cast
 
 from collections.abc import Callable, Iterable
-from itertools import cycle, permutations, starmap
 
 from typing_extensions import deprecated
 
@@ -65,6 +64,7 @@ from build123d.topology import (
     ShapeList,
     Vertex,
 )
+from build123d.topology.three_d import match_inner_wires
 
 from build123d.build_common import (
     logger,
@@ -364,36 +364,7 @@ def loft(
                 loft_sections.append(face.outer_wire())
                 faces.append(face)
 
-    hole_counts = [len(face.inner_wires()) for face in faces]
-    if any(hole_counts) and len(set(hole_counts)) != 1:
-        raise ValueError("All sections must have the same number of inner wires")
-
-    # Match holes between sections by minimizing the distance between their
-    # centers. This is needed because the order of inner_wires is not
-    # guaranteed to be consistent between faces.
-    hole_sections: list[list[Wire]] = []
-    if hole_counts and hole_counts[0]:
-        hole_sections = [[wire] for wire in faces[0].inner_wires()]
-        for face in faces[1:]:
-
-            def distance(j, k, current_face=face):
-                return (
-                    hole_sections[j][-1].center()
-                    - current_face.inner_wires()[k].center()
-                ).length
-
-            grouping_iterator = starmap(
-                zip,
-                zip(
-                    cycle((range(len(hole_sections)),)),
-                    permutations(range(len(hole_sections))),
-                ),
-            )
-            groupings = [list(grouping) for grouping in grouping_iterator]
-            quality = [sum(starmap(distance, grouping)) for grouping in groupings]
-            best_grouping = sorted(zip(quality, groupings))[0][1]
-            for j, k in best_grouping:
-                hole_sections[j].append(face.inner_wires()[k])
+    hole_sections = match_inner_wires([face.inner_wires() for face in faces])
 
     # Perform lofts
     new_solid = Solid.loft(loft_sections, ruled)
