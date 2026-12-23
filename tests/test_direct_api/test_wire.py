@@ -494,6 +494,25 @@ class TestWire(unittest.TestCase):
         self.assertAlmostEqual(ordered_edges[1] @ 0, (1, 0, 0), 5)
         self.assertAlmostEqual(ordered_edges[2] @ 0, (1, 1, 0), 5)
 
+    def test_order_edges_and_trim_follow_the_connection(self):
+        """A wire that crosses itself or runs along a seam edge twice"""
+        side = Solid.make_cylinder(3, 30).faces().filter_by(GeomType.CYLINDER)[0]
+        wires = {
+            "bowtie": Polyline((0, 0), (10, 10), (10, 0), (0, 10)).wire(),
+            "cylindrical face": side.outer_wire(),
+        }
+        for name, wire in list(wires.items()):
+            wires[f"{name}, reversed"] = Wire(TopoDS.Wire(wire.wrapped.Reversed()))
+        for name, wire in wires.items():
+            with self.subTest(wire=name):
+                edges = wire.order_edges()
+                for edge, next_edge in zip(edges, edges[1:]):
+                    self.assertAlmostEqual(edge @ 1, next_edge @ 0, 5)
+                trimmed = wire.trim(0.2, 0.8)
+                self.assertAlmostEqual(trimmed.length, wire.length * 0.6, 5)
+                self.assertAlmostEqual(trimmed @ 0, wire @ 0.2, 5)
+                self.assertAlmostEqual(trimmed @ 1, wire @ 0.8, 5)
+
     def test_edges_of_branching_wire(self):
         line = Line((0, 0), (30, 0))
         star = line + Rot(Z=-120) * line + Rot(Z=120) * line
