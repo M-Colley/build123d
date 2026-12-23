@@ -408,6 +408,37 @@ class TestWire(unittest.TestCase):
                         )
                         self.assertAlmostEqual(corrected.position, expected, 5)
 
+    def test_location_at_faces_along_wire(self):
+        """location_at faces the way the wire runs, whatever its edges store"""
+        wires = self._reversed_wires()
+        for name, wire in list(wires.items()):
+            wires[f"{name}, forward"] = Wire(TopoDS.Wire(wire.wrapped.Reversed()))
+        wires["one edge reversed"] = Wire(
+            [Line((0, 0), (10, 0)), Line((10, 10), (10, 0))]
+        )
+        # A seam wire runs along the same edge twice
+        side = Solid.make_cylinder(3, 30).faces().filter_by(GeomType.CYLINDER)[0]
+        seam = side.outer_wire()
+        wires["cylindrical face"] = seam
+        wires["cylindrical face, turned"] = Wire(TopoDS.Wire(seam.wrapped.Reversed()))
+        for name, wire in wires.items():
+            for position in (0.1, 0.3, 0.45, 0.625, 0.8, 0.95):
+                for mode in (PositionMode.PARAMETER, PositionMode.LENGTH):
+                    value = position
+                    if mode == PositionMode.LENGTH:
+                        value *= wire.length
+                    with self.subTest(wire=name, position=position, mode=mode):
+                        location = wire.location_at(value, mode)
+                        self.assertAlmostEqual(
+                            location.z_axis.direction, wire.tangent_at(value, mode), 5
+                        )
+                        continuous = wire.location_at(
+                            value, mode, FrameMethod.CONTINUOUS
+                        )
+                        self.assertAlmostEqual(
+                            continuous.position, wire.position_at(value, mode), 5
+                        )
+
     def test_param_at_point_reversed_edges(self):
         with BuildLine(Plane.YZ) as wing_line:
             l1 = Line((0, 65), (80 / 2 + 1.526 * 4, 65))

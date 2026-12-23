@@ -1427,6 +1427,7 @@ class Mixin1D(Shape[TOPODS]):
                 at the specified distance.
         """
         curve = self.geom_adaptor()
+        is_forward = self.is_forward
 
         if frame_method == FrameMethod.CONTINUOUS:
             if isinstance(self, Wire) and x_dir is None:
@@ -1445,11 +1446,12 @@ class Mixin1D(Shape[TOPODS]):
             else:
                 # A BRep_Curve parameter taken from a Edge based curve
                 if position_mode == PositionMode.PARAMETER:
-                    curve, param, _ = self._occt_param_at(
-                        distance * self.length, PositionMode.LENGTH
-                    )
-                else:
-                    curve, param, _ = self._occt_param_at(distance, PositionMode.LENGTH)
+                    distance *= self.length
+                curve, param, edge_is_forward = self._occt_param_at(
+                    distance, PositionMode.LENGTH
+                )
+                # The curve is the edge's, which may run against the wire
+                is_forward = edge_is_forward == self.is_forward
 
         else:  # Edge
             if position_mode == PositionMode.PARAMETER:
@@ -1464,7 +1466,7 @@ class Mixin1D(Shape[TOPODS]):
         else:
             law = GeomFill_CorrectedFrenet()
         law.SetCurve(curve)
-        return self._frame_location(curve, param, law, x_dir)
+        return self._frame_location(curve, param, law, x_dir, is_forward)
 
     def _frame_location(
         self,
@@ -1472,8 +1474,12 @@ class Mixin1D(Shape[TOPODS]):
         param: float,
         law: GeomFill_TrihedronLaw,
         x_dir: VectorLike | None,
+        is_forward: bool,
     ) -> Location:
-        """The Location at a curve parameter, framed by a trihedron law on that curve"""
+        """The Location at a curve parameter, framed by a trihedron law on that curve
+
+        ``is_forward`` is False where the curve runs against the direction of the
+        shape, which turns the frame around."""
         tangent, normal, binormal = gp_Vec(), gp_Vec(), gp_Vec()
         law.D0(param, tangent, normal, binormal)
         pnt = curve.Value(param)
@@ -1494,7 +1500,7 @@ class Mixin1D(Shape[TOPODS]):
                 gp_Ax3(pnt, gp_Dir(tangent.XYZ()), gp_Dir(normal.XYZ())), gp_Ax3()
             )
         loc = Location(TopLoc_Location(transformation))
-        if self.is_forward:
+        if is_forward:
             return loc
         return -loc
 
@@ -1542,7 +1548,10 @@ class Mixin1D(Shape[TOPODS]):
             else:
                 law = GeomFill_CorrectedFrenet()
             law.SetCurve(curve)
-            return [self._frame_location(curve, p, law, x_dir) for p in params]
+            return [
+                self._frame_location(curve, p, law, x_dir, self.is_forward)
+                for p in params
+            ]
         if distances is not None:
             return [
                 self.location_at(d, position_mode, frame_method, x_dir)
@@ -5131,7 +5140,11 @@ class Wire(Mixin1D[TopoDS_Wire]):
         """Each edge of the wire in order, with the corrected frame carried to
         its start from the start of the wire, see :meth:`_continuous_location`"""
         frame = None
-        for edge in self.order_edges():
+        edges = self.order_edges()
+        if not self.is_forward:
+            # order_edges keeps the kernel's order, which runs from the wire's end
+            edges = ShapeList(edge.reversed() for edge in reversed(edges))
+        for edge in edges:
             start = edge.location_at(0, frame_method=FrameMethod.CORRECTED)
             frame = start if frame is None else frame
             yield edge, frame
